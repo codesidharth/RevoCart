@@ -1,0 +1,24 @@
+.env
+__pycache__/
+*.pyc
+db.sqlite3
+backend/media/
+node_modules/
+.next/
+.venv/
+venv/
+*.tsbuildinfo
+# Environment files
+.env.*
+!.env.example
+
+# Logs and generated files
+*.log
+coverage/
+dist/
+build/
+staticfiles/
+
+# Windows and macOS
+Thumbs.db
+.DS_Store
