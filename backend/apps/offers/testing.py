@@ -36,7 +36,7 @@ def make_user(kyc_approved=False, **extra):
     user = User.objects.create_user(
         email=extra.pop("email", f"user{n}@test.com"),
         phone=extra.pop("phone", f"8{n:09d}"),
-        password="Str0ng-Pass-123",
+        password=None,  # unusable password: tests use force_authenticate, and skipping hashing is ~50x faster
         full_name=extra.pop("full_name", f"User {n}"),
         is_active=True,
         **extra,
