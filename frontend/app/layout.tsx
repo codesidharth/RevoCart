@@ -1,3 +1,5 @@
+﻿import "@fontsource/instrument-serif/400.css";
+import "@fontsource/instrument-serif/400-italic.css";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import type { Metadata, Viewport } from "next";
@@ -23,3 +25,4 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     </html>
   );
 }
+

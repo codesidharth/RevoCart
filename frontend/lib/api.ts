@@ -104,3 +104,23 @@ export function getErrorMessage(err: unknown, fallback = "Something went wrong. 
   }
   return fallback;
 }
+
+/** Extract Django REST Framework field validation errors. */
+export function getFieldErrors(err: unknown): Record<string, string> {
+  if (!axios.isAxiosError(err)) return {};
+
+  const data = err.response?.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+
+  const fields: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value) && typeof value[0] === "string") {
+      fields[key] = value[0];
+    } else if (typeof value === "string") {
+      fields[key] = value;
+    }
+  }
+
+  return fields;
+}
