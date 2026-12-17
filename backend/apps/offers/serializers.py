@@ -4,7 +4,9 @@ from rest_framework import serializers
 
 from .models import (
     BrandShortcut,
+    CashbackRule,
     CategoryHighlight,
+    Coupon,
     DealOfDay,
     FlashSale,
     HeroBanner,
@@ -88,3 +90,54 @@ class TradeInPromoSerializer(serializers.ModelSerializer):
     class Meta:
         model = TradeInPromo
         fields = ["id", "title", "description", "bonus_amount", "image", "link_url"]
+
+
+# ---------------------------------------------------------------------------
+# Coupons, cashback, referrals
+# ---------------------------------------------------------------------------
+
+
+class CouponValidateInputSerializer(serializers.Serializer):
+    """Body of POST /api/offers/coupons/validate/"""
+
+    code = serializers.CharField(max_length=30)
+    order_total = money_field(min_value=Decimal("0.01"))
+
+
+class PublicCouponSerializer(serializers.ModelSerializer):
+    """A coupon as shown to customers (no usage counters)."""
+
+    value = money_field()
+    max_discount = money_field(allow_null=True)
+    min_order_value = money_field()
+
+    class Meta:
+        model = Coupon
+        fields = ["code", "description", "discount_type", "value", "max_discount", "min_order_value", "ends_at"]
+
+
+class CashbackRuleSerializer(serializers.ModelSerializer):
+    percent = serializers.DecimalField(max_digits=5, decimal_places=2, coerce_to_string=False)
+    max_cashback = money_field(allow_null=True)
+    min_order_value = money_field()
+
+    class Meta:
+        model = CashbackRule
+        fields = ["id", "name", "percent", "max_cashback", "min_order_value", "ends_at"]
+
+
+class ReferralApplyInputSerializer(serializers.Serializer):
+    """Body of POST /api/offers/referral/apply/"""
+
+    code = serializers.CharField(max_length=12)
+
+
+class ReferralStatsSerializer(serializers.Serializer):
+    """Response of GET /api/offers/referral/ (also embedded in the wallet summary)."""
+
+    code = serializers.CharField()
+    total_referred = serializers.IntegerField()
+    rewarded = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    total_earned = money_field()
+    reward_per_referral = money_field()

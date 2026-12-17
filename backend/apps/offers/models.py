@@ -1,6 +1,8 @@
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
@@ -212,3 +214,135 @@ class TradeInPromo(HomeSectionItem):
 
     def __str__(self):
         return self.title
+
+
+# ---------------------------------------------------------------------------
+# Coupons, cashback and referrals (Phase 3-4). Business logic lives in services.py;
+# these models only hold data + the database-level safety rules.
+# ---------------------------------------------------------------------------
+
+
+class Coupon(ScheduledModel):
+    """A promo code customers type at checkout, e.g. DIWALI10."""
+
+    class DiscountType(models.TextChoices):
+        PERCENT = "PERCENT", "Percentage"
+        FLAT = "FLAT", "Flat amount"
+
+    code = models.CharField(max_length=30, unique=True, help_text="Saved in UPPERCASE")
+    description = models.CharField(max_length=200, blank=True)
+    discount_type = models.CharField(max_length=10, choices=DiscountType.choices)
+    value = models.DecimalField(**MONEY, help_text="10 means 10% (PERCENT) or Rs 10 (FLAT)")
+    max_discount = models.DecimalField(
+        **MONEY, null=True, blank=True, help_text="Cap for PERCENT coupons; empty = no cap"
+    )
+    min_order_value = models.DecimalField(**MONEY, default=0)
+    usage_limit = models.PositiveIntegerField(null=True, blank=True, help_text="Total uses; empty = unlimited")
+    per_user_limit = models.PositiveIntegerField(default=1)
+    used_count = models.PositiveIntegerField(default=0)
+    is_public = models.BooleanField(default=False, help_text="Show on the /price 'active offers' list")
+
+    class Meta(ScheduledModel.Meta):
+        ordering = ["-created_at"]
+        constraints = ScheduledModel.Meta.constraints + [
+            models.CheckConstraint(condition=Q(value__gt=0), name="offers_coupon_value_positive"),
+            models.CheckConstraint(
+                condition=Q(discount_type="FLAT") | Q(value__lte=100),
+                name="offers_coupon_percent_max_100",
+            ),
+            models.CheckConstraint(condition=Q(per_user_limit__gte=1), name="offers_coupon_per_user_min_1"),
+            models.CheckConstraint(
+                condition=Q(usage_limit__isnull=True) | Q(used_count__lte=F("usage_limit")),
+                name="offers_coupon_not_overused",
+            ),
+        ]
+
+    def __str__(self):
+        return self.code
+
+    def clean(self):
+        # Uppercase BEFORE Django's unique check, so "diwali10" is caught as a duplicate of "DIWALI10".
+        if self.code:
+            self.code = self.code.strip().upper()
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self.code = self.code.strip().upper()
+        super().save(*args, **kwargs)
+
+
+class CouponRedemption(TimeStampedModel):
+    """History: which user used which coupon on which order (enforces per_user_limit)."""
+
+    coupon = models.ForeignKey(Coupon, on_delete=models.PROTECT, related_name="redemptions")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="coupon_redemptions"
+    )
+    order_ref = models.CharField(max_length=64, help_text="M3 Order id (becomes a FK later)")
+    discount_amount = models.DecimalField(**MONEY)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["coupon", "order_ref"], name="offers_one_use_of_coupon_per_order"),
+        ]
+        indexes = [models.Index(fields=["coupon", "user"], name="offers_redemption_coupon_user")]
+
+    def __str__(self):
+        return f"{self.coupon} on {self.order_ref}"
+
+
+class CashbackRule(ScheduledModel):
+    """Percentage of the order credited back to the buyer's wallet (pending until order completes)."""
+
+    name = models.CharField(max_length=100)
+    percent = models.DecimalField(
+        max_digits=5, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
+    max_cashback = models.DecimalField(**MONEY, null=True, blank=True, help_text="Empty = no cap")
+    min_order_value = models.DecimalField(**MONEY, default=0)
+
+    class Meta(ScheduledModel.Meta):
+        ordering = ["-created_at"]
+        constraints = ScheduledModel.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(percent__gte=0) & Q(percent__lte=100), name="offers_cashback_percent_0_100"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.percent}%)"
+
+
+class ReferralCode(TimeStampedModel):
+    """Each user's personal share code (created the first time they open their referral page)."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="referral_code")
+    code = models.CharField(max_length=12, unique=True)
+
+    def __str__(self):
+        return self.code
+
+
+class Referral(TimeStampedModel):
+    """'referrer invited referred'. The referrer is rewarded when the friend's first order completes."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"  # friend signed up, no completed order yet
+        REWARDED = "REWARDED", "Rewarded"  # referrer has been credited
+
+    referrer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="referrals_made")
+    # OneToOne: a person can be referred only ONCE.
+    referred = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="referred_by")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    reward_amount = models.DecimalField(**MONEY, default=0)
+    rewarded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=~Q(referrer=F("referred")), name="offers_referral_not_self"),
+        ]
+
+    def __str__(self):
+        return f"{self.referrer} -> {self.referred} ({self.status})"
