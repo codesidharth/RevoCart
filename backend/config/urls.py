@@ -10,6 +10,9 @@ urlpatterns = [
     path("api/kyc/", include("apps.kyc.urls")),
     path("api/admin/kyc/", include("apps.kyc.admin_urls")),
     path("api/admin/reports/", include("apps.analytics.urls")),
+    path("api/", include("apps.products.urls")),
+    path("api/", include("apps.orders.urls")),
+   
     # Teammates: add your include() lines here by asking Sidharth (or via PR to him).
 ]
 
